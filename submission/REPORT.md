@@ -1,7 +1,13 @@
 # LAB 22 · Báo cáo: engine + quant nào cho Trợ lý Vận hành trên máy của chúng tôi?
 
-Nhóm: [điền tên, 1–3 người] · Máy: Apple M1 Max, RAM 64 GB, macOS 15.8.3 (arm64) · Engine: llama.cpp 1.1.1, build b12977 (`1579b0254`)
-Model: Qwen3-8B · Ngày đo quant: 08/12/2026
+Nhóm: **Researcholic**
+
+- Nguyễn Hữu An · `2A202604024`
+- Trần Cảnh Hưng · `2A202603759`
+- Bùi Ngọc Hùng · `2A202603770`
+
+Máy: Apple M1 Max, RAM 64 GB, macOS 15.8.3 (arm64) · Engine: llama.cpp 1.1.1, build b12977 (`1579b0254`)
+Model: Qwen3-8B · Ngày đo: 08/12/2026
 
 ## Chuẩn bị môi trường và model
 
@@ -20,14 +26,17 @@ llama-perplexity \
 
 ## Khuyến nghị
 
-Nhóm chọn `llama.cpp` build b12977, `Qwen3-8B-Q4_K_M.gguf` và `-np 4`. Bản Q4_K_M qua cả hai cửa gate đã đo và trả lời đúng 24/30 câu tiếng Việt. Tại knee **2,214 req/s**, TTFT p95 là **1,28 giây**, ITL p50/p95 là **44,8/53,2 ms** và goodput đạt **1,782 req/s**. Cả 20 request tại mức này đạt hai ngưỡng TTFT và ITL.
+Nhóm chọn `llama.cpp` build b12977, `Qwen3-8B-Q4_K_M.gguf` và `-np 4` cho workload có prefix chung. Q4_K_M qua cửa KLD và cửa tiếng Việt. Bản này trả lời đúng 24/30 câu, bằng Q8_0, và sinh token nhanh hơn 24,2% trong phép đo `tg128`.
+
+Trong ba cấu hình slot đo trên Q4_K_M, bốn slot có knee cao nhất, **2,214 req/s**. Tại điểm này, TTFT p95 là **1,28 giây**, ITL p50/p95 là **44,8/53,2 ms** và goodput đạt **1,782 req/s**. Cả 20 request đạt hai ngưỡng TTFT và ITL. Ở mức tải kế tiếp 2,767 req/s, TTFT p95 lên 2,19 giây, vượt ngưỡng 2 giây.
 
 | | Giá trị | Lấy từ |
 |---|---|---|
-| Bản quant khuyến nghị | `Qwen3-8B-Q4_K_M.gguf` | `results/quant.json` |
-| Số slot (-np) | 4 | `results/sweep.json` |
-| Knee dưới SLO (req/s) | 2,214 | `results/sweep.json` |
-| SLO đã ghi trước khi đo | TTFT p95 ≤ 2,0 s · ITL ≤ 100 ms | Mặc định của lab |
+| Bản quant khuyến nghị | `Qwen3-8B-Q4_K_M.gguf` | [quant.json](../results/quant.json) |
+| Số slot (-np) | 4 | [sweep.json](../results/sweep.json) |
+| Knee dưới SLO (req/s) | 2,214 | [sweep.json](../results/sweep.json) |
+| Goodput tại knee (req/s) | 1,782 | [sweep.json](../results/sweep.json) |
+| SLO đã ghi trước khi đo | TTFT p95 ≤ 2,0 s · ITL ≤ 100 ms | [sweep.json](../results/sweep.json) |
 
 ## 1 · KV calculator
 
@@ -258,4 +267,46 @@ for curve in result["curves"]:
 
 Nhóm chạy một lượt sweep với 20 request cho mỗi mức tải và dùng cùng seed 22. Khi cả 20 request thành công, TTFT p95 là giá trị lớn thứ hai, nên chỉ vài lượt chậm cũng có thể làm knee đổi sang mức tải kế bên. Các slot đã được warm-up với prefix chung và đầu ra cố định ở 32 token. Khi prefix thường xuyên thay đổi hoặc câu trả lời dài hơn, TTFT và goodput có thể khác.
 
-Gate chỉ dựa trên 30 câu LogiX tiếng Việt và 8 đoạn văn bản KLD, mỗi đoạn 512 token. Nhóm chưa thử khả năng trả lời đúng ở context dài.
+Gate chỉ dựa trên 30 câu LogiX tiếng Việt và 8 đoạn văn bản KLD, mỗi đoạn 512 token. Nhóm chưa thử khả năng trả lời đúng ở context dài. Phép đo tải dùng Q4_K_M với `-np 1`, `-np 2` và `-np 4`. Nhóm chưa chạy sweep cho Q8_0, `-np 8` hoặc KV cache `q8_0`.
+
+## Kiểm tra gói nộp
+
+Nhóm dựng lại ba biểu đồ từ các JSON tương ứng và đối chiếu với `prompt_order.svg`, `quant.svg` và `sweep.svg`. Đoạn Python dưới đây kiểm tra ngưỡng gate, tên model và trích số từ đúng điểm knee của cấu hình khuyến nghị. Chạy từ thư mục gốc repo.
+
+```python
+import json
+from pathlib import Path
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+model, slots = "Qwen3-8B-Q4_K_M.gguf", 4
+gate = read_json("submission/gate.json")
+quant = read_json("results/quant.json")
+sweep = read_json("results/sweep.json")
+
+if any(quant["gate_thresholds"].get(key) != value for key, value in gate.items()):
+    raise SystemExit("Ngưỡng gate trong gói nộp khác ngưỡng đã dùng khi đo.")
+
+row = next((r for r in quant["rows"] if r["model"] == model), None)
+if row is None or row["gate"]["pass"] is not True or sweep["model"] != model:
+    raise SystemExit("Cấu hình khuyến nghị cần qua gate và có kết quả sweep tương ứng.")
+
+curve = next((c for c in sweep["curves"] if c["np"] == slots), None)
+if curve is None or curve["knee_rate"] is None:
+    raise SystemExit(f"Chưa có knee cho -np {slots}.")
+
+point = next(p for p in curve["points"] if p["rate"] == curve["knee_rate"])
+print(f"{model} | -np {slots} | Gate: qua | Tiếng Việt: {row['vi']['correct']}/{row['vi']['n']}")
+print(f"Knee: {point['rate']:.3f} req/s | TTFT p95: {point['ttft_p95_s']:.2f} s")
+print(f"ITL p50/p95: {point['itl_p50_s'] * 1000:.1f}/{point['itl_p95_s'] * 1000:.1f} ms")
+print(f"Goodput: {point['goodput_rps']:.3f} req/s | Tỷ lệ đạt SLO: {point['slo_ok_frac']:.0%}")
+```
+
+Gói nộp gồm bốn JSON và ba SVG trong `results/`, cùng `gate.json` và `REPORT.md` trong `submission/`. Nhóm kiểm tra gói bằng lệnh sau.
+
+```bash
+python verify.py
+```
