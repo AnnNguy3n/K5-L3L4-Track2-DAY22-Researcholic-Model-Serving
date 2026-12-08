@@ -20,13 +20,13 @@ llama-perplexity \
 
 ## Khuyến nghị
 
-[điền 2–3 câu: dùng engine nào, bản quant nào, mấy slot (-np); throughput hoặc goodput tại knee dưới SLO; bản đó qua gate hay không.]
+Nhóm chọn `llama.cpp` build b12977, `Qwen3-8B-Q4_K_M.gguf` và `-np 4`. Bản Q4_K_M qua cả hai cửa gate đã đo và trả lời đúng 24/30 câu tiếng Việt. Tại knee **2,214 req/s**, TTFT p95 là **1,28 giây**, ITL p50/p95 là **44,8/53,2 ms** và goodput đạt **1,782 req/s**. Cả 20 request tại mức này đạt hai ngưỡng TTFT và ITL.
 
 | | Giá trị | Lấy từ |
 |---|---|---|
-| Bản quant khuyến nghị | [điền tên file] | `results/quant.json` |
-| Số slot (-np) | [điền] | `results/sweep.json` |
-| Knee dưới SLO (req/s) | [điền] | `results/sweep.json` |
+| Bản quant khuyến nghị | `Qwen3-8B-Q4_K_M.gguf` | `results/quant.json` |
+| Số slot (-np) | 4 | `results/sweep.json` |
+| Knee dưới SLO (req/s) | 2,214 | `results/sweep.json` |
 | SLO đã ghi trước khi đo | TTFT p95 ≤ 2,0 s · ITL ≤ 100 ms | Mặc định của lab |
 
 ## 1 · KV calculator
@@ -181,12 +181,81 @@ for row in result["rows"]:
 
 ## 4 · Knee
 
-Nhóm dùng ngưỡng TTFT p95 để xác định knee ở các mức tải ổn định. Goodput tính các request thành công đạt cả ngưỡng TTFT và ngưỡng ITL trung bình.
+**Cách đo**
 
-[điền: p95 TTFT theo rate cho từng -np, knee của từng đường, đổi lại ITL thế nào khi thêm slot.]
+Ngày 08/12/2026, nhóm chạy `Qwen3-8B-Q4_K_M.gguf` với `llama-server` build b12977 và lần lượt thử `-np 1`, `-np 2` và `-np 4`. Mỗi cấu hình có hai đợt warm-up, mỗi đợt gửi đồng thời số request bằng số slot. Nhóm giữ 4.096 token context mỗi slot, dùng bố cục A có prefix chung và sinh 32 token với `ignore_eos`.
+
+Ở mỗi mức tải, nhóm gửi 20 request theo lịch đến Poisson open-loop. Các request đến theo lịch ngay cả khi server còn đang xử lý request trước. Nhóm dùng cùng seed 22 để giữ mẫu khoảng cách giữa các lượt đến khi đổi rate hoặc số slot. Mức tải được chọn từ thời gian xử lý một request chạy riêng ở `-np 1`. SLO đã chốt là TTFT p95 ≤ 2,0 giây và ITL ≤ 100 ms.
+
+```bash
+python -u steps/4_sweep.py \
+  --model models/Qwen3-8B-Q4_K_M.gguf \
+  --np 1 2 4 --n 20 --n-predict 32 --prefix shared --seed 22 \
+  --slo-ttft 2.0 --slo-itl 0.1
+```
+
+Nhóm đọc knee theo chiều tăng của rate. Knee là mức cuối cùng trước khi TTFT p95 vượt 2,0 giây, có request lỗi hoặc script đánh dấu hàng chờ không ổn định. Goodput là số request thành công mỗi giây có TTFT ≤ 2,0 giây và ITL trung bình ≤ 100 ms.
+
+**Kết quả và nhận xét**
+
+| Slot | Rate (req/s) | TTFT p95 (s) | ITL p50 / p95 (ms) | Goodput (req/s) | Ổn định | Lỗi | Mốc |
+|---:|---:|---:|---:|---:|:---:|---:|:---:|
+| 1 | 0,553 | 1,81 | 25,2 / 26,8 | 0,539 | Có | 0 | Knee |
+| 1 | 0,830 | 2,24 | 25,6 / 26,4 | 0,705 | Có | 0 |  |
+| 1 | 1,107 | 3,26 | 24,3 / 26,0 | 0,273 | Có | 0 |  |
+| 1 | 1,384 | 5,14 | 24,2 / 26,4 | 0,287 | Không | 0 |  |
+| 2 | 0,553 | 1,52 | 42,3 / 48,6 | 0,538 | Có | 0 |  |
+| 2 | 0,830 | 1,83 | 45,2 / 49,1 | 0,757 | Có | 0 | Knee |
+| 2 | 1,107 | 2,37 | 46,7 / 49,5 | 0,839 | Có | 0 |  |
+| 2 | 1,384 | 3,84 | 46,1 / 51,1 | 0,472 | Có | 0 |  |
+| 2 | 1,660 | 5,46 | 46,0 / 55,9 | 0,375 | Không | 0 |  |
+| 4 | 0,553 | 0,33 | 44,6 / 53,2 | 0,538 | Có | 0 |  |
+| 4 | 0,830 | 0,54 | 47,8 / 68,2 | 0,795 | Có | 0 |  |
+| 4 | 1,107 | 0,55 | 46,6 / 69,0 | 1,028 | Có | 0 |  |
+| 4 | 1,384 | 0,44 | 49,3 / 71,7 | 1,261 | Có | 0 |  |
+| 4 | 1,660 | 0,62 | 44,8 / 68,3 | 1,452 | Có | 0 |  |
+| 4 | 2,214 | 1,28 | 44,8 / 53,2 | 1,782 | Có | 0 | Knee |
+| 4 | 2,767 | 2,19 | 44,8 / 54,8 | 1,576 | Có | 0 |  |
+| 4 | 3,321 | 2,85 | 50,6 / 62,6 | 1,302 | Không | 0 |  |
+
+Knee tăng từ 0,553 req/s với một slot lên 0,830 với hai slot và 2,214 với bốn slot. Ở mức kế tiếp của bốn slot (2,767 req/s), TTFT p95 đã vượt ngưỡng 2 giây và goodput giảm còn 1,576 req/s.
+
+Ở cùng mức 0,830 req/s, tăng từ một lên bốn slot giúp TTFT p95 giảm từ 2,24 xuống 0,54 giây. ITL p95 tăng từ 26,4 ms với một slot lên 49,1 ms với hai slot và 68,2 ms với bốn slot. Với workload này, nhóm chấp nhận nhịp sinh token chậm hơn để phục vụ được nhiều request hơn dưới ngưỡng chờ token đầu.
 
 ![Knee](../results/sweep.svg)
 
+Trục TTFT của biểu đồ dừng ở 5 giây. Bảng giữ số đo đầy đủ ở các điểm vượt mức đó.
+
+Đoạn Python dưới đây đọc [kết quả sweep](../results/sweep.json) và xuất các dòng của bảng. Dấu `Knee` lấy từ `knee_rate` của từng cấu hình slot.
+
+```python
+import json
+from pathlib import Path
+
+
+def decimal(value, places, scale=1):
+    return "—" if value is None else f"{value * scale:.{places}f}".replace(".", ",")
+
+
+result = json.loads(Path("results/sweep.json").read_text(encoding="utf-8"))
+for curve in result["curves"]:
+    for point in curve["points"]:
+        itl = " / ".join(decimal(point[key], 1, 1_000) for key in ("itl_p50_s", "itl_p95_s"))
+        columns = [
+            str(curve["np"]),
+            decimal(point["rate"], 3),
+            decimal(point["ttft_p95_s"], 2),
+            itl,
+            decimal(point["goodput_rps"], 3),
+            "Có" if point["stable"] else "Không",
+            str(point["n_err"]),
+            "Knee" if point["rate"] == curve["knee_rate"] else "",
+        ]
+        print("| " + " | ".join(columns) + " |")
+```
+
 ## Giới hạn
 
-[điền: điều gì có thể làm số của bạn sai hoặc không áp dụng được ở nơi khác: máy đang chạy app khác, số lần lặp, model nhỏ hơn đề, tập văn bản KLD nhỏ, task tiếng Việt chỉ 30 câu…]
+Nhóm chạy một lượt sweep với 20 request cho mỗi mức tải và dùng cùng seed 22. Khi cả 20 request thành công, TTFT p95 là giá trị lớn thứ hai, nên chỉ vài lượt chậm cũng có thể làm knee đổi sang mức tải kế bên. Các slot đã được warm-up với prefix chung và đầu ra cố định ở 32 token. Khi prefix thường xuyên thay đổi hoặc câu trả lời dài hơn, TTFT và goodput có thể khác.
+
+Gate chỉ dựa trên 30 câu LogiX tiếng Việt và 8 đoạn văn bản KLD, mỗi đoạn 512 token. Nhóm chưa thử khả năng trả lời đúng ở context dài.
