@@ -31,7 +31,44 @@ llama-perplexity \
 
 ## 1 · KV calculator
 
-[điền: bytes/token của ba config, công thức đã dùng, và so sánh với số llama-server báo ở cùng -c. Lệch bao nhiêu, vì sao.]
+Mỗi token lưu một vector K và một vector V cho mỗi KV head ở mỗi layer. Nhóm tính `bytes/token = 2 × số layer × số KV head × head_dim × bytes/phần tử`. Dung lượng KV tính bằng `bytes/token × số ô cache ÷ 2^20` MiB.
+
+| Config | Số layer | Số KV head | `head_dim` | KV `f16` (B/token) |
+|---|---:|---:|---:|---:|
+| Qwen3-0.6B | 28 | 8 | 128 | 114.688 |
+| Qwen3-1.7B | 28 | 8 | 128 | 114.688 |
+| Qwen3-4B | 36 | 8 | 128 | 147.456 |
+| Qwen3-8B | 36 | 8 | 128 | 147.456 |
+| Qwen3-14B | 40 | 8 | 128 | 163.840 |
+
+Nhóm đo trên `Qwen3-8B-Q4_K_M.gguf` với `llama-server` build b12977, `-c 4096` và `-np 1`. Với `f16`, mỗi phần tử dùng 2 byte. Với `q8_0`, một block 32 phần tử dùng 32 byte cho các giá trị và thêm 2 byte cho hệ số scale, nên Qwen3-8B dùng `2 × 36 × 8 × 128 × (34/32) = 78.336` B/token. [Kết quả đo](../results/kv.json)
+
+| Kiểu KV | Tính từ config (MiB) | Server báo (MiB) | Độ lệch |
+|---|---:|---:|---:|
+| `f16` | 576,00 | 576,00 | 0,00% |
+| `q8_0` | 306,00 | 306,00 | 0,00% |
+
+Log cấp phát thực tế ghi 4.096 ô cho cả hai lượt. Hai phép tính khớp số server báo ở cùng số ô và kiểu lưu K/V. Đổi kiểu KV từ `f16` sang `q8_0` giảm 270 MiB, tương đương 46,9% ở context này.
+
+```bash
+python steps/1_kv.py \
+  --model models/Qwen3-8B-Q4_K_M.gguf \
+  --config data/configs/Qwen3-8B.json \
+  --ctx 4096 \
+  --cache-types f16 q8_0
+```
+
+Đoạn Python dưới đây tính lại số byte mỗi token và dung lượng KV lý thuyết cho Qwen3-8B bằng các hàm trong `servekit`.
+
+```python
+from servekit.kv import kv_bytes_per_token, kv_mib, load_config
+
+config = load_config("data/configs/Qwen3-8B.json")
+for cache_type in ("f16", "q8_0"):
+    bytes_per_token = kv_bytes_per_token(config, cache_type)
+    total_mib = kv_mib(config, 4096, cache_type)
+    print(f"{cache_type}: {bytes_per_token:.0f} B/token, {total_mib:.2f} MiB")
+```
 
 ## 2 · Thứ tự prompt
 
