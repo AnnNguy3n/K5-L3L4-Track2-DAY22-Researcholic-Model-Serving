@@ -78,9 +78,46 @@ for cache_type in ("f16", "q8_0"):
 - **B (`--cache-reuse 0`).** Nhóm dự đoán B có TTFT trung vị cao hơn A. Giờ thay đổi ở đầu prompt làm đoạn đầu giống nhau ngắn đi, nên `cache_n` sẽ thấp hơn và `prompt_n` sẽ cao hơn.
 - **B (`--cache-reuse 256`).** Nhóm dự đoán TTFT trung vị, `cache_n` và `prompt_n` gần với B ở mức reuse 0. Phần giờ ở đầu vẫn thay đổi mỗi lượt, nên khối cố định sau đó có thể vẫn phải tính lại.
 
-[điền TTFT, `cache_n` và `prompt_n` trung vị của cả ba biến thể sau khi đo, rồi đối chiếu với dự đoán]
+**Cách đo**
+
+Nhóm đo ngày 08/12/2026 với `Qwen3-8B-Q4_K_M.gguf` trên `llama-server` build b12977, dùng một slot, context 8.192 token và tối đa 8 token đầu ra mỗi lượt. Nhóm giữ cùng thứ tự câu hỏi, đặt `temperature=0` và bật prompt cache cho cả ba biến thể. Mỗi biến thể chạy trên một tiến trình server riêng, gồm một lượt warm-up và 20 lượt lấy số liệu.
+
+```bash
+python -u steps/2_prompt_order.py \
+  --model models/Qwen3-8B-Q4_K_M.gguf \
+  --turns 20 --variants A:0 B:0 B:256 --n-predict 8
+```
+
+**Kết quả và đối chiếu**
+
+| Biến thể | Số lượt | TTFT trung vị (ms) | `cache_n` trung vị (token) | `prompt_n` trung vị (token) |
+|---|---:|---:|---:|---:|
+| `A:0` | 20 | 165 | 2990 | 42,5 |
+| `B:0` | 20 | 6563 | 14 | 3018,5 |
+| `B:256` | 20 | 6763 | 14 | 3018,5 |
+
+Đúng như nhóm dự đoán, A trả token đầu tiên sớm hơn. TTFT trung vị của `B:0` gấp khoảng 39,9 lần `A:0`. Khi khối system và tool schema giữ nguyên ở đầu, A lấy lại được khoảng 2.990 token từ cache và chỉ tính lại 42,5 token ở trung vị. Khi giờ đứng đầu và thay đổi mỗi lượt, B chỉ lấy lại được 14 token và phải tính lại gần như toàn bộ prompt.
+
+Với bố cục B, tăng `--cache-reuse` từ 0 lên 256 vẫn cho cùng hai trung vị `cache_n` và `prompt_n`. Kết quả phù hợp với dự đoán của nhóm. Trên build b12977, cơ chế dịch KV có thể bỏ qua token thừa đã lưu trong cache, còn token giờ mới vẫn đứng đầu prompt B và chặn khớp phần cố định phía sau. TTFT trung vị của `B:256` cao hơn `B:0` khoảng 200 ms (3,0%) trong lần đo này. Nhóm chạy một đợt cho mỗi biến thể, nên mức chênh đó chỉ mô tả lần đo này.
 
 ![TTFT theo lượt](../results/prompt_order.svg)
+
+Đoạn Python dưới đây tính lại các trung vị từ [dữ liệu từng lượt](../results/prompt_order.json).
+
+```python
+import json
+from pathlib import Path
+from statistics import median
+
+result = json.loads(Path("results/prompt_order.json").read_text(encoding="utf-8"))
+for run in result["runs"]:
+    turns = run["turns"]
+    ttft_ms = 1000 * median(turn["ttft_s"] for turn in turns)
+    cached = median(turn["cache_n"] for turn in turns)
+    computed = median(turn["prompt_n"] for turn in turns)
+    variant = f"{run['layout']}:{run['cache_reuse']}"
+    print(f"{variant} | {len(turns)} lượt | {ttft_ms:.0f} ms | cache_n={cached:g} | prompt_n={computed:g}")
+```
 
 ## 3 · Quant ladder và gate
 
