@@ -1,7 +1,22 @@
 # LAB 22 · Báo cáo: engine + quant nào cho Trợ lý Vận hành trên máy của chúng tôi?
 
-Nhóm: [điền tên, 1–3 người] · Máy: [điền chip, RAM, GPU nếu có] · Engine + phiên bản: [điền, ví dụ llama.cpp b12977]
-Model: [điền, ví dụ Qwen3-8B] · Ngày đo: [điền]
+Nhóm: [điền tên, 1–3 người] · Máy: Apple M1 Max, RAM 64 GB, macOS 15.8.3 (arm64) · Engine: llama.cpp 1.1.1, build b12977 (`1579b0254`)
+Model: Qwen3-8B · Ngày đo quant: 08/12/2026
+
+## Chuẩn bị môi trường và model
+
+Nhóm dùng Python 3.12.16 và chọn tier `16gb` theo đề để tải hai bản GGUF `Qwen3-8B-Q4_K_M` và `Qwen3-8B-Q8_0` từ Qwen. Nhóm dùng checkpoint `Qwen3-8B-BF16.gguf` của Unsloth để tự tạo file đối chứng `models/Qwen3-8B-base.kld` từ `data/logix/kld_text.txt`, với context 512 token và 8 chunk. File thu được khoảng 620 MB. Cả hai bản quant được so với cùng file này. [Qwen3-8B GGUF](https://huggingface.co/Qwen/Qwen3-8B-GGUF/tree/main) · [Checkpoint BF16](https://huggingface.co/unsloth/Qwen3-8B-GGUF/blob/main/Qwen3-8B-BF16.gguf)
+
+```bash
+llama-server --version
+python tools/get_models.py --tier 16gb
+# Đầu vào là checkpoint BF16 đã tải vào models/.
+llama-perplexity \
+  -m models/Qwen3-8B-BF16.gguf \
+  -f data/logix/kld_text.txt \
+  -c 512 --chunks 8 \
+  --kl-divergence-base models/Qwen3-8B-base.kld
+```
 
 ## Khuyến nghị
 
