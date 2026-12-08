@@ -121,13 +121,63 @@ for run in result["runs"]:
 
 ## 3 · Quant ladder và gate
 
-Nhóm chốt trong `submission/gate.json` trước khi đo ba điều kiện qua gate gồm mean KLD ≤ 0,05, tỷ lệ trùng top-1 ≥ 90% và điểm tiếng Việt giảm tối đa 5 điểm phần trăm so với bản tham chiếu.
+Nhóm chốt ba điều kiện trước khi đo. Mean KLD phải ≤ 0,05, tỷ lệ trùng top-1 phải ≥ 90% và điểm tiếng Việt được giảm tối đa 5 điểm phần trăm so với Q8_0. Với 30 câu, ngưỡng 5 điểm phần trăm tương ứng với mức giảm tối đa một câu đúng. Nhóm dùng hai ngưỡng KLD và top-1 để giới hạn mức thay đổi trong dự đoán token sau khi quant. [Ngưỡng gate](gate.json)
 
-Nhóm ưu tiên giữ độ chính xác cho các câu hỏi vận hành. Trên bộ 30 câu tiếng Việt, mức giảm 5 điểm phần trăm cho phép mất tối đa một câu đúng so với bản tham chiếu. Hai ngưỡng KLD và top-1 giúp giới hạn sai lệch trong dự đoán token sau khi quant.
+**Cách đo**
 
-[điền: bảng kích thước, tg t/s ± độ lệch, pp t/s, mean KLD, same-top %, điểm tiếng Việt, qua/trượt gate. Quant tăng tốc pha nào, không tăng tốc pha nào?]
+Nhóm đo Q4_K_M và Q8_0 trên Apple M1 Max với llama.cpp b12977. `llama-bench` chạy 3 lần mỗi bản. `pp512` đo tốc độ xử lý prompt 512 token, còn `tg128` đo tốc độ sinh 128 token. Hai tốc độ được ghi theo trung bình ± độ lệch chuẩn.
+
+Ở cửa 1, nhóm so cả hai bản với cùng logits BF16 trên 8 chunk × 512 token. Cột PPL ghi tỷ lệ `PPL(quant) / PPL(BF16)`. Ở cửa 3, nhóm chấm cùng 30 câu LogiX tiếng Việt với `temperature=0` và tối đa 32 token đầu ra. Mức giảm tính bằng điểm Q8_0 trừ điểm bản đang xét, theo điểm phần trăm.
+
+```bash
+python -u steps/3_quant.py \
+  --models models/Qwen3-8B-Q4_K_M.gguf models/Qwen3-8B-Q8_0.gguf \
+  --kld-base models/Qwen3-8B-base.kld \
+  --ctx 512 --chunks 8 --repeats 3 \
+  --reference models/Qwen3-8B-Q8_0.gguf
+```
+
+**Kết quả và nhận xét**
+
+| Bản quant | Kích thước (GiB) | `pp512` (token/s) | `tg128` (token/s) | Mean KLD | Top-1 trùng | PPL quant/BF16 | Điểm tiếng Việt | Gate |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `Qwen3-8B-Q4_K_M.gguf` | 4,68 | 512,0 ± 2,5 | 46,7 ± 0,7 | 0,012082 | 91,422% | 1,010968 | 24/30 (80%) | Qua |
+| `Qwen3-8B-Q8_0.gguf` | 8,11 | 564,2 ± 17,3 | 37,6 ± 1,0 | 0,000197 | 98,725% | 1,001531 | 24/30 (80%) | Qua |
+
+Cả hai bản qua cửa 1. Q8_0 có KLD thấp hơn, tỷ lệ trùng top-1 cao hơn và tỷ lệ PPL gần 1 hơn. Ở cửa 3, hai bản trả lời đúng cùng 24 câu, nên Q4_K_M giảm 0 điểm phần trăm so với Q8_0. Kết quả này phản ánh bộ 30 câu LogiX đã đo.
+
+So với Q8_0, Q4_K_M cho tốc độ decode cao hơn 24,2%, tốc độ prefill thấp hơn 9,2% và file nhỏ hơn 3,43 GiB. Nhóm chọn Q4_K_M để chạy sweep ở Task 4 vì bản này qua cả hai cửa, decode nhanh hơn và chiếm ít dung lượng hơn trên đĩa. [Số liệu gốc](../results/quant.json)
 
 ![Quant ladder](../results/quant.svg)
+
+Đoạn Python dưới đây xuất lại các dòng của bảng từ kết quả đo.
+
+```python
+import json
+from pathlib import Path
+
+
+def decimal(value, places):
+    return f"{value:.{places}f}".replace(".", ",")
+
+
+result = json.loads(Path("results/quant.json").read_text(encoding="utf-8"))
+for row in result["rows"]:
+    kld = row["kld"]
+    vi = row["vi"]
+    columns = [
+        f"`{row['model']}`",
+        decimal(row["size_gib"], 2),
+        f"{decimal(row['pp512_tok_s'], 1)} ± {decimal(row['pp512_std'], 1)}",
+        f"{decimal(row['tg128_tok_s'], 1)} ± {decimal(row['tg128_std'], 1)}",
+        decimal(kld["mean_kld"], 6),
+        f"{decimal(kld['same_top_pct'], 3)}%",
+        decimal(kld["ppl_ratio"], 6),
+        f"{vi['correct']}/{vi['n']} ({decimal(vi['score_pct'], 0)}%)",
+        "Qua" if row["gate"]["pass"] else "Trượt",
+    ]
+    print("| " + " | ".join(columns) + " |")
+```
 
 ## 4 · Knee
 
