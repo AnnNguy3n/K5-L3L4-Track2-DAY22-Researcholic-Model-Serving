@@ -12,7 +12,7 @@ Model: [điền, ví dụ Qwen3-8B] · Ngày đo: [điền]
 | Bản quant khuyến nghị | [điền tên file] | `results/quant.json` |
 | Số slot (-np) | [điền] | `results/sweep.json` |
 | Knee dưới SLO (req/s) | [điền] | `results/sweep.json` |
-| SLO đã ghi trước khi đo | TTFT p95 ≤ [điền] s · ITL ≤ [điền] ms | |
+| SLO đã ghi trước khi đo | TTFT p95 ≤ 2,0 s · ITL ≤ 100 ms | Mặc định của lab |
 
 ## 1 · KV calculator
 
@@ -20,19 +20,29 @@ Model: [điền, ví dụ Qwen3-8B] · Ngày đo: [điền]
 
 ## 2 · Thứ tự prompt
 
-[điền: TTFT trung vị của A, B (reuse 0), B (reuse 256) và cache_n. Trước khi đo bạn dự đoán gì? Kết quả có khác dự đoán không, vì sao?]
+**Dự đoán trước khi đo**
+
+- **A (`--cache-reuse 0`).** Nhóm dự đoán A có TTFT trung vị thấp nhất sau warm-up. Khối system và tool schema đứng đầu và giữ nguyên giữa các lượt, nên `cache_n` sẽ cao và `prompt_n` sẽ thấp.
+- **B (`--cache-reuse 0`).** Nhóm dự đoán B có TTFT trung vị cao hơn A. Giờ thay đổi ở đầu prompt làm đoạn đầu giống nhau ngắn đi, nên `cache_n` sẽ thấp hơn và `prompt_n` sẽ cao hơn.
+- **B (`--cache-reuse 256`).** Nhóm dự đoán TTFT trung vị, `cache_n` và `prompt_n` gần với B ở mức reuse 0. Phần giờ ở đầu vẫn thay đổi mỗi lượt, nên khối cố định sau đó có thể vẫn phải tính lại.
+
+[điền TTFT, `cache_n` và `prompt_n` trung vị của cả ba biến thể sau khi đo, rồi đối chiếu với dự đoán]
 
 ![TTFT theo lượt](../results/prompt_order.svg)
 
 ## 3 · Quant ladder và gate
 
-Ngưỡng (đã ghi trong `submission/gate.json` trước khi đo): [điền ba ngưỡng và một câu lý do]
+Nhóm chốt trong `submission/gate.json` trước khi đo ba điều kiện qua gate gồm mean KLD ≤ 0,05, tỷ lệ trùng top-1 ≥ 90% và điểm tiếng Việt giảm tối đa 5 điểm phần trăm so với bản tham chiếu.
+
+Nhóm ưu tiên giữ độ chính xác cho các câu hỏi vận hành. Trên bộ 30 câu tiếng Việt, mức giảm 5 điểm phần trăm cho phép mất tối đa một câu đúng so với bản tham chiếu. Hai ngưỡng KLD và top-1 giúp giới hạn sai lệch trong dự đoán token sau khi quant.
 
 [điền: bảng kích thước, tg t/s ± độ lệch, pp t/s, mean KLD, same-top %, điểm tiếng Việt, qua/trượt gate. Quant tăng tốc pha nào, không tăng tốc pha nào?]
 
 ![Quant ladder](../results/quant.svg)
 
 ## 4 · Knee
+
+Nhóm dùng ngưỡng TTFT p95 để xác định knee ở các mức tải ổn định. Goodput tính các request thành công đạt cả ngưỡng TTFT và ngưỡng ITL trung bình.
 
 [điền: p95 TTFT theo rate cho từng -np, knee của từng đường, đổi lại ITL thế nào khi thêm slot.]
 

@@ -1,6 +1,6 @@
 {
- "max_mean_kld": null,
- "min_same_top_pct": null,
- "max_vi_drop_pts": null,
- "why": ""
+ "max_mean_kld": 0.05,
+ "min_same_top_pct": 90,
+ "max_vi_drop_pts": 5,
+ "why": "Nhóm ưu tiên giữ độ chính xác cho các câu hỏi vận hành. Trên bộ 30 câu tiếng Việt, mức giảm 5 điểm phần trăm cho phép mất tối đa một câu đúng so với bản tham chiếu. Hai ngưỡng KLD và top-1 giúp giới hạn sai lệch trong dự đoán token sau khi quant."
 }
